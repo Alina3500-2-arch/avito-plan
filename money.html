@@ -426,7 +426,7 @@ textarea.f-in{min-height:80px;resize:vertical}
 
 <!-- DRAWER -->
 <nav class="drawer" id="drawer">
-  <div class="dr-head"><div class="nm">Мои деньги</div><div class="sb">версия 33</div></div>
+  <div class="dr-head"><div class="nm">Мои деньги</div><div class="sb">версия 34</div></div>
   <button class="dr-item" data-act="inbox"><span class="ic">📥</span>Незаписанные операции</button>
   <button class="dr-item" data-act="accs"><span class="ic">🏦</span>Счета</button>
   <button class="dr-item" data-act="cats"><span class="ic">🧺</span>Категории</button>
@@ -623,11 +623,13 @@ textarea.f-in{min-height:80px;resize:vertical}
   <input class="f-in" id="aName" placeholder="Например: Кошелёк">
   <div class="row2">
     <div><div class="f-label">Значок (эмодзи)</div><input class="f-in" id="aIcon" placeholder="💳" maxlength="4"></div>
-    <div><div class="f-label">Начальный баланс</div><div style="display:flex;gap:6px">
-      <button type="button" class="sign-btn" id="aSign">+</button>
-      <input class="f-in" id="aStart" inputmode="decimal" placeholder="0" style="flex:1">
+    <div><label class="f-label" for="aStart" id="aBalanceLabel" style="display:block">Начальный баланс</label><div style="display:flex;gap:6px">
+      <button type="button" class="sign-btn" id="aSign" aria-label="Знак остатка">+</button>
+      <input class="f-in" id="aStart" inputmode="decimal" placeholder="0" style="flex:1" aria-describedby="aBalanceHint aBalanceError">
     </div></div>
   </div>
+  <p class="small" id="aBalanceHint" style="margin-top:6px">Введите фактический остаток. Операции сохранятся.</p>
+  <p id="aBalanceError" role="alert" style="margin-top:6px;color:var(--red)" hidden></p>
   <label style="display:flex;align-items:center;gap:10px;font-size:15px;margin:10px 0;cursor:pointer">
     <input type="checkbox" id="aIsDebt" style="width:20px;height:20px;accent-color:var(--blue)">Это счёт долгов (без лимита и привязки к карте)
   </label>
@@ -2166,9 +2168,9 @@ $('#rIcs').addEventListener('click',()=>{
 });
 
 /* ================= СЧЕТА ================= */
-let editAcc=null;
-function accBalance(a){
-  let b=+a.start||0;
+let editAcc=null,openedBalance=0;
+function accountMovement(a){
+  let b=0;
   for(const t of db.txs){
     if(t.type==='expense'&&t.accId===a.id)b-=t.amount;
     else if(t.type==='income'&&t.accId===a.id)b+=t.amount;
@@ -2179,6 +2181,7 @@ function accBalance(a){
   }
   return b;
 }
+function accBalance(a){return (+a.start||0)+accountMovement(a);}
 function renderAccList(){
   $('#accList').innerHTML=db.accounts.map(a=>{
     const b=accBalance(a);
@@ -2212,8 +2215,13 @@ function openAccSheet(a){
   $('#aDel').style.display=a?'':'none';
   $('#aName').value=a?a.name:'';
   $('#aIcon').value=a?a.icon:'💳';
-  setAccSign(a?a.start<0:false);
-  $('#aStart').value=a?String(Math.abs(a.start)):'';
+  openedBalance=a?Math.round(accBalance(a)*100):0;
+  $('#aBalanceLabel').textContent=a?'Текущий остаток':'Начальный баланс';
+  $('#aBalanceHint').hidden=!a;
+  $('#aBalanceError').hidden=true;
+  $('#aStart').removeAttribute('aria-invalid');
+  setAccSign(openedBalance<0);
+  $('#aStart').value=a?String(Math.abs(openedBalance)/100).replace('.',','):'';
   $('#aTail').value=a?(a.tail||''):'';
   $('#aLimit').value=a&&a.limit?String(a.limit):'';
   const isDebt=accIsDebt(a);
@@ -2229,18 +2237,34 @@ $('#aSave').addEventListener('click',()=>{
   const name=$('#aName').value.trim();
   if(!name){$('#aName').focus();return;}
   const isDebt=$('#aIsDebt').checked;
-  const absStart=Math.abs(parseFloat(String($('#aStart').value).replace(/\s/g,'').replace(',','.'))||0);
+  const input=$('#aStart');
+  const raw=input.value.replace(/\s/g,'').replace('−','-').replace(',','.');
+  const amount=Number(raw);
+  if((!raw&&editAcc)||(raw&&!/^[+-]?(?:\d+(?:\.\d{1,2})?|\.\d{1,2})$/.test(raw))||!Number.isSafeInteger(Math.round(amount*100))){
+    $('#aBalanceError').textContent='Введи сумму в рублях, например 0 или −55 400.';
+    $('#aBalanceError').hidden=false;
+    input.setAttribute('aria-invalid','true');
+    input.focus();return;
+  }
+  const negative=raw.startsWith('-')||(!raw.startsWith('+')&&$('#aSign').classList.contains('neg'));
+  const cents=Math.round(Math.abs(amount)*100)*(negative?-1:1);
+  // Store the implied opening balance so transfers and future operations keep working.
+  const start=editAcc
+    ? (cents===openedBalance ? (+editAcc.start||0) : (cents-Math.round(accountMovement(editAcc)*100))/100)
+    : cents/100;
   const rec={
     id:editAcc?editAcc.id:uid(),name,
     icon:$('#aIcon').value.trim()||'💳',
-    start:$('#aSign').classList.contains('neg')?-absStart:absStart,
+    start,
     isDebt,
     tail:isDebt?'':$('#aTail').value.replace(/\D/g,'').slice(0,4),
     limit:isDebt?0:(parseFloat(String($('#aLimit').value).replace(/\s/g,'').replace(',','.'))||0)
   };
   if(editAcc){const i=db.accounts.findIndex(x=>x.id===editAcc.id);db.accounts[i]=rec;}
   else db.accounts.push(rec);
-  save();closeSheets();rerender();
+  save();rerender();
+  $('#accSheet').classList.remove('on');
+  renderAccList();openSheet('#accsSheet');
 });
 $('#aDel').addEventListener('click',()=>{
   if(!editAcc)return;
