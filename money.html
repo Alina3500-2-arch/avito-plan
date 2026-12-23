@@ -206,6 +206,9 @@ textarea.f-in{min-height:80px;resize:vertical}
 .small{font-size:13px;color:var(--ink3);line-height:1.5}
 .due-banner{background:#FFF3E5;border:1px solid #F8D9B4;color:#8A4B00;border-radius:12px;padding:10px 14px;font-size:14px;font-weight:600;margin-bottom:10px}
 .save-tile{border-radius:12px;padding:13px 15px;font-size:15px;font-weight:700;margin:2px 0 8px}
+.card-line{display:flex;justify-content:space-between;flex-wrap:wrap;gap:3px 8px;margin-top:5px}
+.card-line b{white-space:nowrap;margin-left:auto}
+.card-flow{border-top:1px solid currentColor;margin-top:9px;padding-top:4px;font-size:14px;font-weight:400}
 .save-tile.ok{background:#E6F4E6;color:#1B5E20}
 .save-tile.bad{background:#FDECEA;color:#B71C1C}
 .save-tile.even{background:var(--pill);color:var(--ink2)}
@@ -426,7 +429,7 @@ textarea.f-in{min-height:80px;resize:vertical}
 
 <!-- DRAWER -->
 <nav class="drawer" id="drawer">
-  <div class="dr-head"><div class="nm">Мои деньги</div><div class="sb">версия 35</div></div>
+  <div class="dr-head"><div class="nm">Мои деньги</div><div class="sb">версия 36</div></div>
   <button class="dr-item" data-act="inbox"><span class="ic">📥</span>Незаписанные операции</button>
   <button class="dr-item" data-act="accs"><span class="ic">🏦</span>Счета</button>
   <button class="dr-item" data-act="cats"><span class="ic">🧺</span>Категории</button>
@@ -1339,10 +1342,23 @@ function renderSum(){
   const expTotal=expCats.reduce((s,c)=>s+(sums[c.id]||0),0)+(sums['_none']||0);
   const diff=incTotal-expTotal;
   let html='';
+  const card=mainAccount();
+  if(card){
+    const from=new Date(y,m,1).getTime(), until=new Date(y,m+1,1).getTime();
+    const opening=(+card.start||0)+accountMovement(card,db.txs.filter(t=>t.ts<from));
+    const closing=(+card.start||0)+accountMovement(card,db.txs.filter(t=>t.ts<until));
+    const amount=(type,key='accId')=>inMonth.reduce((v,t)=>v+(t.type===type&&t[key]===card.id?t.amount:0),0);
+    const now=new Date();
+    const label=now.getFullYear()===y&&now.getMonth()===m?'Остаток':'На конец месяца';
+    const row=(title,value)=>'<div class="card-line"><span>'+title+'</span><b>'+fmt(value)+'</b></div>';
+    html+='<div class="save-tile '+(closing<0?'bad':'ok')+'">'+esc(card.name)+
+      row(label,closing)+'<div class="card-flow">'+row('На начало месяца',opening)+
+      row('Доходы',amount('income'))+row('Расходы',-amount('expense')||0)+
+      row('Переводы на счёт',amount('transfer','toAccId'))+
+      row('Переводы со счёта',-amount('transfer')||0)+'</div></div>';
+  }
   if(incTotal||expTotal){
-    if(diff>0)html+='<div class="save-tile ok">✓ В этом месяце удалось сэкономить: '+fmt(diff)+'</div>';
-    else if(diff<0)html+='<div class="save-tile bad">⚠ Расходы превысили доходы на '+fmt(-diff)+'</div>';
-    else html+='<div class="save-tile even">Доходы равны расходам</div>';
+    html+='<div class="save-tile even">Все счета за месяц<div class="card-line"><span>Доходы минус расходы</span><b>'+fmt(diff)+'</b></div></div>';
   }
   const savAccIds=db.accounts.filter(a=>/сберегат|сбережен/i.test(a.name)).map(a=>a.id);
   const saved=inMonth.filter(t=>t.type==='transfer'&&savAccIds.includes(t.toAccId)).reduce((s,t)=>s+t.amount,0);
@@ -2230,9 +2246,9 @@ $('#rIcs').addEventListener('click',()=>{
 
 /* ================= СЧЕТА ================= */
 let editAcc=null,openedBalance=0;
-function accountMovement(a){
+function accountMovement(a,transactions=db.txs){
   let b=0;
-  for(const t of db.txs){
+  for(const t of transactions){
     if(t.type==='expense'&&t.accId===a.id)b-=t.amount;
     else if(t.type==='income'&&t.accId===a.id)b+=t.amount;
     else if(t.type==='transfer'){
