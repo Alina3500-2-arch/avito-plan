@@ -206,9 +206,6 @@ textarea.f-in{min-height:80px;resize:vertical}
 .small{font-size:13px;color:var(--ink3);line-height:1.5}
 .due-banner{background:#FFF3E5;border:1px solid #F8D9B4;color:#8A4B00;border-radius:12px;padding:10px 14px;font-size:14px;font-weight:600;margin-bottom:10px}
 .save-tile{border-radius:12px;padding:13px 15px;font-size:15px;font-weight:700;margin:2px 0 8px}
-.card-line{display:flex;justify-content:space-between;flex-wrap:wrap;gap:3px 8px;margin-top:5px}
-.card-line b{white-space:nowrap;margin-left:auto}
-.card-flow{border-top:1px solid currentColor;margin-top:9px;padding-top:4px;font-size:14px;font-weight:400}
 .save-tile.ok{background:#E6F4E6;color:#1B5E20}
 .save-tile.bad{background:#FDECEA;color:#B71C1C}
 .save-tile.even{background:var(--pill);color:var(--ink2)}
@@ -429,7 +426,7 @@ textarea.f-in{min-height:80px;resize:vertical}
 
 <!-- DRAWER -->
 <nav class="drawer" id="drawer">
-  <div class="dr-head"><div class="nm">Мои деньги</div><div class="sb">версия 36</div></div>
+  <div class="dr-head"><div class="nm">Мои деньги</div><div class="sb">версия 37</div></div>
   <button class="dr-item" data-act="inbox"><span class="ic">📥</span>Незаписанные операции</button>
   <button class="dr-item" data-act="accs"><span class="ic">🏦</span>Счета</button>
   <button class="dr-item" data-act="cats"><span class="ic">🧺</span>Категории</button>
@@ -1326,39 +1323,37 @@ function plural(n,one,few,many){
 
 /* ================= RENDER: СВОДКА ================= */
 let sumDate=new Date();sumDate.setDate(1);
+const repaymentRow={id:'_repayment',icon:'💳',name:'Погашение кредитки'};
+function summaryCategory(t,credit){
+  if(t.type==='transfer')return credit.has(t.toAccId)&&!credit.has(t.accId)?repaymentRow.id:null;
+  // Credit purchases are counted when the card is paid, only in this report.
+  if(t.type==='expense'&&credit.has(t.accId))return null;
+  return t.catId||'_none';
+}
+function creditAccounts(){
+  return new Set(db.accounts.filter(a=>a.limit>0||/кредит/i.test(a.name)).map(a=>a.id));
+}
 function renderSum(){
   const y=sumDate.getFullYear(),m=sumDate.getMonth();
   const last=new Date(y,m+1,0).getDate();
   $('#mTitle').textContent=MONTHS_NOM[m].toUpperCase()+' (01.'+String(m+1).padStart(2,'0')+' - '+last+'.'+String(m+1).padStart(2,'0')+')'+(y!==new Date().getFullYear()?' '+y:'');
   const inMonth=db.txs.filter(t=>{const d=new Date(t.ts);return d.getFullYear()===y&&d.getMonth()===m;});
-  const sums={};
+  const sums={},credit=creditAccounts();
   for(const t of inMonth){
-    if(t.type==='transfer')continue;
-    sums[t.catId||'_none']=(sums[t.catId||'_none']||0)+t.amount;
+    const id=summaryCategory(t,credit);
+    if(id)sums[id]=(sums[id]||0)+t.amount;
   }
+  const paid=sums[repaymentRow.id]||0;
   const incCats=db.cats.filter(c=>c.type==='income');
   const expCats=db.cats.filter(c=>c.type==='expense');
   const incTotal=incCats.reduce((s,c)=>s+(sums[c.id]||0),0);
-  const expTotal=expCats.reduce((s,c)=>s+(sums[c.id]||0),0)+(sums['_none']||0);
+  const expTotal=paid+expCats.reduce((s,c)=>s+(sums[c.id]||0),0)+(sums['_none']||0);
   const diff=incTotal-expTotal;
   let html='';
-  const card=mainAccount();
-  if(card){
-    const from=new Date(y,m,1).getTime(), until=new Date(y,m+1,1).getTime();
-    const opening=(+card.start||0)+accountMovement(card,db.txs.filter(t=>t.ts<from));
-    const closing=(+card.start||0)+accountMovement(card,db.txs.filter(t=>t.ts<until));
-    const amount=(type,key='accId')=>inMonth.reduce((v,t)=>v+(t.type===type&&t[key]===card.id?t.amount:0),0);
-    const now=new Date();
-    const label=now.getFullYear()===y&&now.getMonth()===m?'Остаток':'На конец месяца';
-    const row=(title,value)=>'<div class="card-line"><span>'+title+'</span><b>'+fmt(value)+'</b></div>';
-    html+='<div class="save-tile '+(closing<0?'bad':'ok')+'">'+esc(card.name)+
-      row(label,closing)+'<div class="card-flow">'+row('На начало месяца',opening)+
-      row('Доходы',amount('income'))+row('Расходы',-amount('expense')||0)+
-      row('Переводы на счёт',amount('transfer','toAccId'))+
-      row('Переводы со счёта',-amount('transfer')||0)+'</div></div>';
-  }
   if(incTotal||expTotal){
-    html+='<div class="save-tile even">Все счета за месяц<div class="card-line"><span>Доходы минус расходы</span><b>'+fmt(diff)+'</b></div></div>';
+    if(diff>0)html+='<div class="save-tile ok">✓ В этом месяце удалось сэкономить: '+fmt(diff)+'</div>';
+    else if(diff<0)html+='<div class="save-tile bad">⚠ Расходы превысили доходы на '+fmt(-diff)+'</div>';
+    else html+='<div class="save-tile even">Доходы равны расходам</div>';
   }
   const savAccIds=db.accounts.filter(a=>/сберегат|сбережен/i.test(a.name)).map(a=>a.id);
   const saved=inMonth.filter(t=>t.type==='transfer'&&savAccIds.includes(t.toAccId)).reduce((s,t)=>s+t.amount,0);
@@ -1366,6 +1361,7 @@ function renderSum(){
   html+='<div class="sum-head"><span class="t" style="color:var(--green)">ДОХОД</span><span class="v">'+fmt(incTotal)+'</span></div>';
   for(const c of incCats.filter(c=>sums[c.id]).sort((a,b)=>(sums[b.id]||0)-(sums[a.id]||0)))html+=catRow(c,sums[c.id],'inc',c.id);
   html+='<div class="sum-head"><span class="t exp" style="color:var(--blue)">РАСХОД</span><span class="v">'+fmt(expTotal)+'</span></div>';
+  if(paid)html+=catRow(repaymentRow,paid,'exp',repaymentRow.id);
   for(const g of GROUPS){
     const gc=expCats.filter(c=>c.group===g&&sums[c.id]).sort((a,b)=>sums[b.id]-sums[a.id]);
     if(!gc.length)continue;
@@ -1385,10 +1381,11 @@ $('#mNext').addEventListener('click',()=>{sumDate.setMonth(sumDate.getMonth()+1)
 /* ================= КАТЕГОРИЯ: СПИСОК ЗА МЕСЯЦ ================= */
 function openCatTx(catId){
   const y=sumDate.getFullYear(),m=sumDate.getMonth();
-  const c=catOf(catId);
+  const credit=creditAccounts();
+  const c=catId===repaymentRow.id?repaymentRow:catOf(catId);
   const list=db.txs.filter(t=>{
     const d=new Date(t.ts);
-    return t.catId===catId&&d.getFullYear()===y&&d.getMonth()===m;
+    return summaryCategory(t,credit)===catId&&d.getFullYear()===y&&d.getMonth()===m;
   }).sort((a,b)=>b.ts-a.ts);
   const total=list.reduce((s,t)=>s+t.amount,0);
   $('#ctTitle').textContent=(c?c.icon+' '+c.name:'Без категории')+' · '+MONTHS_GEN[m]+' '+y;
@@ -2246,9 +2243,9 @@ $('#rIcs').addEventListener('click',()=>{
 
 /* ================= СЧЕТА ================= */
 let editAcc=null,openedBalance=0;
-function accountMovement(a,transactions=db.txs){
+function accountMovement(a){
   let b=0;
-  for(const t of transactions){
+  for(const t of db.txs){
     if(t.type==='expense'&&t.accId===a.id)b-=t.amount;
     else if(t.type==='income'&&t.accId===a.id)b+=t.amount;
     else if(t.type==='transfer'){
