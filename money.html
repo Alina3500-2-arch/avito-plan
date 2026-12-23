@@ -426,7 +426,7 @@ textarea.f-in{min-height:80px;resize:vertical}
 
 <!-- DRAWER -->
 <nav class="drawer" id="drawer">
-  <div class="dr-head"><div class="nm">Мои деньги</div><div class="sb">версия 38</div></div>
+  <div class="dr-head"><div class="nm">Мои деньги</div><div class="sb">версия 39</div></div>
   <button class="dr-item" data-act="inbox"><span class="ic">📥</span>Незаписанные операции</button>
   <button class="dr-item" data-act="accs"><span class="ic">🏦</span>Счета</button>
   <button class="dr-item" data-act="cats"><span class="ic">🧺</span>Категории</button>
@@ -1331,26 +1331,6 @@ function summaryCategory(t,credit){
 function creditAccounts(){
   return new Set(db.accounts.filter(a=>a.limit>0||/кредит/i.test(a.name)).map(a=>a.id));
 }
-// Only the part of external payments that reduced existing debt is additional expense.
-function repaymentSummary(y,m,credit){
-  const start=new Date(y,m,1).getTime(),end=new Date(y,m+1,1).getTime();
-  const before=db.txs.filter(t=>t.ts<start);
-  const month=db.txs.filter(t=>t.ts>=start&&t.ts<end);
-  let reduction=0,purchases=0,transfers=0,withdrawals=0;
-  for(const a of db.accounts.filter(a=>credit.has(a.id))){
-    const opening=Math.round(((+a.start||0)+accountMovement(a,before))*100);
-    const closing=opening+Math.round(accountMovement(a,month)*100);
-    reduction+=Math.max(0,-opening)-Math.max(0,-closing);
-  }
-  for(const t of month){
-    const cents=Math.round(t.amount*100);
-    if(t.type==='expense'&&credit.has(t.accId))purchases+=cents;
-    if(summaryCategory(t,credit)===repaymentRow.id)transfers+=cents;
-    if(t.type==='transfer'&&credit.has(t.accId)&&!credit.has(t.toAccId))withdrawals+=cents;
-  }
-  const paid=Math.max(0,Math.min(reduction,transfers-purchases-withdrawals));
-  return {paid:paid/100,purchases:purchases/100,transfers:transfers/100};
-}
 function renderSum(){
   const y=sumDate.getFullYear(),m=sumDate.getMonth();
   const last=new Date(y,m+1,0).getDate();
@@ -1361,25 +1341,31 @@ function renderSum(){
     const id=summaryCategory(t,credit);
     if(id)sums[id]=(sums[id]||0)+t.amount;
   }
-  const {paid,transfers}=repaymentSummary(y,m,credit);
+  const transfers=sums[repaymentRow.id]||0;
+  // Purchases count on their date. Available income changes only when cash leaves.
+  const cashExpenses=inMonth.reduce((sum,t)=>t.type==='expense'&&!credit.has(t.accId)
+    ?sum+Math.round(t.amount*100):sum,0);
   const incCats=db.cats.filter(c=>c.type==='income');
   const expCats=db.cats.filter(c=>c.type==='expense');
   const incTotal=incCats.reduce((s,c)=>s+(sums[c.id]||0),0);
-  const expTotal=paid+expCats.reduce((s,c)=>s+(sums[c.id]||0),0)+(sums['_none']||0);
-  const diff=incTotal-expTotal;
+  const expTotal=expCats.reduce((s,c)=>s+(sums[c.id]||0),0)+(sums['_none']||0);
+  const diff=(Math.round(incTotal*100)-cashExpenses-Math.round(transfers*100))/100;
   let html='';
-  if(incTotal||expTotal){
+  if(incTotal||expTotal||transfers){
     if(diff>0)html+='<div class="save-tile ok">✓ В этом месяце удалось сэкономить: '+fmt(diff)+'</div>';
-    else if(diff<0)html+='<div class="save-tile bad">⚠ Расходы превысили доходы на '+fmt(-diff)+'</div>';
-    else html+='<div class="save-tile even">Доходы равны расходам</div>';
+    else if(diff<0)html+='<div class="save-tile bad">⚠ На оплату и погашение сверх доходов ушло '+fmt(-diff)+'</div>';
+    else html+='<div class="save-tile even">Остаток от доходов за месяц 0 ₽</div>';
   }
   const savAccIds=db.accounts.filter(a=>/сберегат|сбережен/i.test(a.name)).map(a=>a.id);
   const saved=inMonth.filter(t=>t.type==='transfer'&&savAccIds.includes(t.toAccId)).reduce((s,t)=>s+t.amount,0);
   if(savAccIds.length)html+='<div class="save-tile piggy">🐷 Отложила на сберегательный: '+fmt(saved)+'</div>';
   html+='<div class="sum-head"><span class="t" style="color:var(--green)">ДОХОД</span><span class="v">'+fmt(incTotal)+'</span></div>';
   for(const c of incCats.filter(c=>sums[c.id]).sort((a,b)=>(sums[b.id]||0)-(sums[a.id]||0)))html+=catRow(c,sums[c.id],'inc',c.id);
+  if(transfers){
+    html+='<div class="grp">Переводы вне расходов</div>';
+    html+=catRow(repaymentRow,transfers,'exp',repaymentRow.id);
+  }
   html+='<div class="sum-head"><span class="t exp" style="color:var(--blue)">РАСХОД</span><span class="v">'+fmt(expTotal)+'</span></div>';
-  if(transfers)html+=catRow(repaymentRow,paid,'exp',repaymentRow.id);
   for(const g of GROUPS){
     const gc=expCats.filter(c=>c.group===g&&sums[c.id]).sort((a,b)=>sums[b.id]-sums[a.id]);
     if(!gc.length)continue;
@@ -1409,8 +1395,7 @@ function openCatTx(catId){
   $('#ctTitle').textContent=(c?c.icon+' '+c.name:'Без категории')+' · '+MONTHS_GEN[m]+' '+y;
   $('#ctTotal').textContent=list.length+' '+plural(list.length,'операция','операции','операций')+' на сумму '+fmt(total);
   if(catId===repaymentRow.id){
-    const {paid,purchases}=repaymentSummary(y,m,credit);
-    $('#ctTotal').textContent+=' · Покупки по категориям '+fmt(purchases)+' · В расходы за погашение вошло '+fmt(paid);
+    $('#ctTotal').textContent+=' · Платежи уменьшают остаток от доходов. В расходы входят только сами покупки.';
   }
   $('#ctList').innerHTML=list.length?list.map(t=>{
     const inc=t.type==='income';
