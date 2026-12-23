@@ -426,7 +426,7 @@ textarea.f-in{min-height:80px;resize:vertical}
 
 <!-- DRAWER -->
 <nav class="drawer" id="drawer">
-  <div class="dr-head"><div class="nm">Мои деньги</div><div class="sb">версия 37</div></div>
+  <div class="dr-head"><div class="nm">Мои деньги</div><div class="sb">версия 38</div></div>
   <button class="dr-item" data-act="inbox"><span class="ic">📥</span>Незаписанные операции</button>
   <button class="dr-item" data-act="accs"><span class="ic">🏦</span>Счета</button>
   <button class="dr-item" data-act="cats"><span class="ic">🧺</span>Категории</button>
@@ -1326,12 +1326,30 @@ let sumDate=new Date();sumDate.setDate(1);
 const repaymentRow={id:'_repayment',icon:'💳',name:'Погашение кредитки'};
 function summaryCategory(t,credit){
   if(t.type==='transfer')return credit.has(t.toAccId)&&!credit.has(t.accId)?repaymentRow.id:null;
-  // Credit purchases are counted when the card is paid, only in this report.
-  if(t.type==='expense'&&credit.has(t.accId))return null;
   return t.catId||'_none';
 }
 function creditAccounts(){
   return new Set(db.accounts.filter(a=>a.limit>0||/кредит/i.test(a.name)).map(a=>a.id));
+}
+// Only the part of external payments that reduced existing debt is additional expense.
+function repaymentSummary(y,m,credit){
+  const start=new Date(y,m,1).getTime(),end=new Date(y,m+1,1).getTime();
+  const before=db.txs.filter(t=>t.ts<start);
+  const month=db.txs.filter(t=>t.ts>=start&&t.ts<end);
+  let reduction=0,purchases=0,transfers=0,withdrawals=0;
+  for(const a of db.accounts.filter(a=>credit.has(a.id))){
+    const opening=Math.round(((+a.start||0)+accountMovement(a,before))*100);
+    const closing=opening+Math.round(accountMovement(a,month)*100);
+    reduction+=Math.max(0,-opening)-Math.max(0,-closing);
+  }
+  for(const t of month){
+    const cents=Math.round(t.amount*100);
+    if(t.type==='expense'&&credit.has(t.accId))purchases+=cents;
+    if(summaryCategory(t,credit)===repaymentRow.id)transfers+=cents;
+    if(t.type==='transfer'&&credit.has(t.accId)&&!credit.has(t.toAccId))withdrawals+=cents;
+  }
+  const paid=Math.max(0,Math.min(reduction,transfers-purchases-withdrawals));
+  return {paid:paid/100,purchases:purchases/100,transfers:transfers/100};
 }
 function renderSum(){
   const y=sumDate.getFullYear(),m=sumDate.getMonth();
@@ -1343,7 +1361,7 @@ function renderSum(){
     const id=summaryCategory(t,credit);
     if(id)sums[id]=(sums[id]||0)+t.amount;
   }
-  const paid=sums[repaymentRow.id]||0;
+  const {paid,transfers}=repaymentSummary(y,m,credit);
   const incCats=db.cats.filter(c=>c.type==='income');
   const expCats=db.cats.filter(c=>c.type==='expense');
   const incTotal=incCats.reduce((s,c)=>s+(sums[c.id]||0),0);
@@ -1361,7 +1379,7 @@ function renderSum(){
   html+='<div class="sum-head"><span class="t" style="color:var(--green)">ДОХОД</span><span class="v">'+fmt(incTotal)+'</span></div>';
   for(const c of incCats.filter(c=>sums[c.id]).sort((a,b)=>(sums[b.id]||0)-(sums[a.id]||0)))html+=catRow(c,sums[c.id],'inc',c.id);
   html+='<div class="sum-head"><span class="t exp" style="color:var(--blue)">РАСХОД</span><span class="v">'+fmt(expTotal)+'</span></div>';
-  if(paid)html+=catRow(repaymentRow,paid,'exp',repaymentRow.id);
+  if(transfers)html+=catRow(repaymentRow,paid,'exp',repaymentRow.id);
   for(const g of GROUPS){
     const gc=expCats.filter(c=>c.group===g&&sums[c.id]).sort((a,b)=>sums[b.id]-sums[a.id]);
     if(!gc.length)continue;
@@ -1390,6 +1408,10 @@ function openCatTx(catId){
   const total=list.reduce((s,t)=>s+t.amount,0);
   $('#ctTitle').textContent=(c?c.icon+' '+c.name:'Без категории')+' · '+MONTHS_GEN[m]+' '+y;
   $('#ctTotal').textContent=list.length+' '+plural(list.length,'операция','операции','операций')+' на сумму '+fmt(total);
+  if(catId===repaymentRow.id){
+    const {paid,purchases}=repaymentSummary(y,m,credit);
+    $('#ctTotal').textContent+=' · Покупки по категориям '+fmt(purchases)+' · В расходы за погашение вошло '+fmt(paid);
+  }
   $('#ctList').innerHTML=list.length?list.map(t=>{
     const inc=t.type==='income';
     return '<div class="row" data-id="'+t.id+'" style="padding:9px 2px"><div class="cic '+(inc?'inc':'exp')+'" style="width:36px;height:36px;font-size:16px">'+(c?c.icon:'📦')+'</div>'
@@ -2243,9 +2265,9 @@ $('#rIcs').addEventListener('click',()=>{
 
 /* ================= СЧЕТА ================= */
 let editAcc=null,openedBalance=0;
-function accountMovement(a){
+function accountMovement(a,transactions=db.txs){
   let b=0;
-  for(const t of db.txs){
+  for(const t of transactions){
     if(t.type==='expense'&&t.accId===a.id)b-=t.amount;
     else if(t.type==='income'&&t.accId===a.id)b+=t.amount;
     else if(t.type==='transfer'){
