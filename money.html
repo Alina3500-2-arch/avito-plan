@@ -39,7 +39,12 @@ button{font-family:inherit;-webkit-tap-highlight-color:transparent}
 
 /* BLUE PILL */
 .bluepill{display:flex;align-items:center;justify-content:space-between;background:var(--blue);color:#fff;border-radius:28px;padding:13px 22px;font-size:18px;font-weight:800;box-shadow:0 3px 8px rgba(30,136,229,.3);margin-bottom:6px}
-.totalAll{text-align:right;font-size:12.5px;color:var(--ink2);margin:-2px 22px 14px 0}
+.totalAll{font-size:13px;color:var(--ink2);margin:8px 22px 14px}
+.totalAll>div{display:flex;justify-content:space-between;align-items:baseline;gap:6px;flex-wrap:wrap}
+.totalAll b,#hdrBalance{white-space:nowrap;margin-left:auto}
+.totalAll span{overflow-wrap:anywhere}
+.totalAll .cardLine{font-size:15px;color:var(--ink);margin-bottom:5px}
+.bluepill:has(#hdrBalance){flex-wrap:wrap;gap:4px}
 .bluepill .nav{background:none;border:none;color:#fff;font-size:20px;font-weight:800;cursor:pointer;padding:0 4px}
 .bluepill .mid{flex:1;text-align:center;font-size:16px;letter-spacing:.02em}
 
@@ -315,8 +320,11 @@ textarea.f-in{min-height:80px;resize:vertical}
 
   <!-- ОПЕРАЦИИ -->
   <section class="sc on" id="sc-tx">
-    <div class="bluepill"><span>ИТОГО</span><span id="hdrBalance">0,00 ₽</span></div>
-    <div class="totalAll" id="totalAllRow">Все счета: <b id="hdrBalanceAll">0,00 ₽</b></div>
+    <div class="bluepill"><span>Всего денег</span><span id="hdrBalance">0,00 ₽</span></div>
+    <div class="totalAll" id="totalAllRow">
+      <div class="cardLine"><span id="hdrCardName"></span><b id="hdrCard"></b></div>
+      <div><span>За вычетом долгов</span><b id="hdrBalanceAll">0,00 ₽</b></div>
+    </div>
     <div id="txList"></div>
   </section>
 
@@ -426,7 +434,7 @@ textarea.f-in{min-height:80px;resize:vertical}
 
 <!-- DRAWER -->
 <nav class="drawer" id="drawer">
-  <div class="dr-head"><div class="nm">Мои деньги</div><div class="sb">версия 40</div></div>
+  <div class="dr-head"><div class="nm">Мои деньги</div><div class="sb">версия 41</div></div>
   <button class="dr-item" data-act="inbox"><span class="ic">📥</span>Незаписанные операции</button>
   <button class="dr-item" data-act="accs"><span class="ic">🏦</span>Счета</button>
   <button class="dr-item" data-act="cats"><span class="ic">🧺</span>Категории</button>
@@ -1107,7 +1115,12 @@ function reconcileReminderWithTx(rec){
 
 /* ================= RENDER: ОПЕРАЦИИ ================= */
 function renderTxs(){
-  $('#hdrBalance').textContent=fmt(accBalance(mainAccount()));
+  const card=mainAccount(), credit=creditAccounts();
+  const funds=db.accounts.reduce((sum,a)=>accIsDebt(a)||credit.has(a.id)
+    ?sum:sum+Math.max(0,Math.round(accBalance(a)*100)),0);
+  $('#hdrBalance').textContent=fmt(funds/100);
+  $('#hdrCardName').textContent=card?card.name:'Основная карта';
+  $('#hdrCard').textContent=fmt(card?accBalance(card):0);
   $('#hdrBalanceAll').textContent=fmt(totalBalance());
   const box=$('#txList');
   if(!db.txs.length){
