@@ -426,7 +426,7 @@ textarea.f-in{min-height:80px;resize:vertical}
 
 <!-- DRAWER -->
 <nav class="drawer" id="drawer">
-  <div class="dr-head"><div class="nm">Мои деньги</div><div class="sb">версия 39</div></div>
+  <div class="dr-head"><div class="nm">Мои деньги</div><div class="sb">версия 40</div></div>
   <button class="dr-item" data-act="inbox"><span class="ic">📥</span>Незаписанные операции</button>
   <button class="dr-item" data-act="accs"><span class="ic">🏦</span>Счета</button>
   <button class="dr-item" data-act="cats"><span class="ic">🧺</span>Категории</button>
@@ -829,6 +829,22 @@ function load(){
     cats:SEED_CATS,txs:[],rems:[],merchantMap:{},seenSms:[]
   };
 }
+function addCashOptions(data){
+  if(data.cashV40)return;
+  const name='Наличные деньги';
+  const matches=item=>/^наличные(?: деньги)?$/i.test(item.name.trim());
+  let account=data.accounts.find(matches);
+  if(!account){
+    account={id:'cashWallet',name,icon:'💵',start:0,tail:''};
+    data.accounts.push(account);
+  }
+  let category=data.cats.find(c=>c.type==='income'&&matches(c));
+  if(!category){
+    category={id:'cashIncome',name,icon:'💵',type:'income',group:'Доход'};
+    data.cats.push(category);
+  }
+  data.cashV40={account:account.id,category:category.id};
+}
 let db=load();
 if(!db.rems)db.rems=[];
 if(!db.budgets)db.budgets={};
@@ -873,6 +889,7 @@ if(!db.muzhV29){
   db.muzhV29=true;
   try{save();}catch(e){}
 }
+if(!db.cashV40){addCashOptions(db);try{save();}catch(e){}}
 if(!db.incCatsV35){
   mergeAdvanceCategories(db);
   try{save();}catch(e){}
@@ -1908,7 +1925,12 @@ function updAmt(){
   $('#fAmtBtn').textContent=n?fmtN.format(n):'0,00';
 }
 function updDateBtn(){$('#fDateBtn').textContent=dateLine(fDateKey);}
-$('#fCatSel').addEventListener('change',()=>{sheetCat=$('#fCatSel').value||null;catTouched=true;});
+$('#fCatSel').addEventListener('change',()=>{sheetCat=$('#fCatSel').value||null;catTouched=true;
+  const cash=db.cashV40;
+  if(!editTx&&!pendingSms&&sheetType==='income'&&sheetCat===cash.category&&db.accounts.some(a=>a.id===cash.account)){
+    $('#fAcc').value=cash.account;
+  }
+});
 // умный подбор категории по словам названия: точное совпадение с памятью магазинов,
 // потом по общим словам, потом по подсказкам-регэкспам
 function guessCatFromText(text){
@@ -2550,6 +2572,7 @@ $('#impFile').addEventListener('change',e=>{
       if(!confirm('Заменить все текущие данные данными из копии?'))return;
       if(!d.rems)d.rems=[];
       if(!d.incCatsV35)mergeAdvanceCategories(d);
+      addCashOptions(d);
       db=d;save();rerender();alert('Восстановлено: операций — '+db.txs.length);
     }catch(err){alert('Файл не похож на резервную копию.');}
   };
